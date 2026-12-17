@@ -181,7 +181,7 @@ static void sp_gc_stats_report(void) {
   return;   /* no GC clock (FPU-less MCUs): the [gc] line is timing too, and its doubles stay out of the link */
 #endif
   static int on = -1;
-  static double last = 0;
+  static sp_float last = 0;
   if (on < 0) {
     const char *e = getenv("SPINEL_GC_STATS"); on = (e && *e && *e != '0') ? 1 : 0;
     /* SPINEL_GC_PHASES arms the same reporter on its own, so the breakdown does
@@ -194,8 +194,8 @@ static void sp_gc_stats_report(void) {
     if (on) atexit(sp_gc_stats_emit);
   }
   if (!on) return;
-  struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-  double now = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+  struct timespec ts = {0}; //clock_gettime(CLOCK_MONOTONIC, &ts);
+  sp_float now = (sp_float)ts.tv_sec + (sp_float)ts.tv_nsec * 1e-9;
   if (now - last < 1.0) return;
   last = now;
   sp_gc_stats_emit();
@@ -203,21 +203,21 @@ static void sp_gc_stats_report(void) {
 /* The `[gc]` line itself, and under SPINEL_GC_PHASES the `[gcph]` breakdown
    below it. */
 static void sp_gc_stats_emit(void) {
-  static double first = 0;
-  struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
-  double now = (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+  static sp_float first = 0;
+  struct timespec ts = {0}; //clock_gettime(CLOCK_MONOTONIC, &ts);
+  sp_float now = (sp_float)ts.tv_sec + (sp_float)ts.tv_nsec * 1e-9;
   if (first == 0) first = now;
-  double wall = now - first;
+  sp_float wall = now - first;
   unsigned long long n = sp_gc_stat_collections;
   fprintf(stderr,
           "[gc] %llu collections (%llu full) in %.2fs of %.1fs wall (%.1f%%), %.2fms avg; "
           "live %.1f MB obj; trigger %.1f MB obj; mark share %.2f\n",
           n, sp_gc_stat_fulls, sp_gc_stat_seconds, wall,
           wall > 0 ? 100.0 * sp_gc_stat_seconds / wall : 0.0,
-          n ? 1000.0 * sp_gc_stat_seconds / (double)n : 0.0,
-          (double)SP_GC_CTR_GET(sp_gc_bytes) / 1048576.0,
-          (double)SP_GC_CTR_GET(sp_gc_threshold) / 1048576.0,
-          (double)sp_gc_obj_alpha1024 / 1024.0);
+          n ? 1000.0 * sp_gc_stat_seconds / (sp_float)n : 0.0,
+          (sp_float)SP_GC_CTR_GET(sp_gc_bytes) / 1048576.0,
+          (sp_float)SP_GC_CTR_GET(sp_gc_threshold) / 1048576.0,
+          (sp_float)sp_gc_obj_alpha1024 / 1024.0);
   if (!sp_gc_ph_on) return;
   fprintf(stderr,
           "[gcph] marked %llu objs  swept %llu slots\n",
@@ -485,6 +485,36 @@ SP_CONSTRUCTOR static void sp_alloc_install_hooks(void) {
   sp_alloc_floors_from_env();
 }
 
+#if SPINEL_FLOAT32
+/* For the MCU: the shortest digits that read back as the same float. sp_float_shortest finds the
+   shortest for a double, which for a float's value is its exact expansion (0.10000000149011612
+   for 0.1f); this takes the fewest of its leading digits, rounded, that sp_read_float and a
+   conversion to float turn back into f (at most 9, which always do). */
+static void sp_float32_shortest(sp_float f, char *digits, int *dlen, int *exp) {
+  for (int p = 1; p < *dlen && p < 9; p++) {
+    char d[16]; int e = *exp;
+    memcpy(d, digits, (size_t)p);
+    if (digits[p] >= '5') {
+      int i = p - 1;
+      while (i >= 0 && d[i] == '9') d[i--] = '0';
+      if (i >= 0) d[i]++;
+      else { memmove(d + 1, d, (size_t)(p - 1)); d[0] = '1'; e++; }
+    }
+    int q = p;
+    while (q > 1 && d[q - 1] == '0') q--;
+    char buf[32]; int o = 0;
+    buf[o++] = d[0]; buf[o++] = '.';
+    if (q > 1) { memcpy(buf + o, d + 1, (size_t)(q - 1)); o += q - 1; } else buf[o++] = '0';
+    snprintf(buf + o, sizeof buf - (size_t)o, "e%d", e);
+    double x = 0;
+    if (sp_read_float(buf, NULL, &x) && (sp_float)x == f) {
+      memcpy(digits, d, (size_t)q); digits[q] = 0; *dlen = q; *exp = e;
+      return;
+    }
+  }
+}
+#endif
+
 /* Float#to_s / #inspect (declared in sp_alloc.h): shortest round-trip decimal.
    sp_float_shortest gives the shortest significant digits + decimal exponent
    with no locale dependency (pure integer arithmetic; see sp_dtoa.c); the
@@ -503,6 +533,9 @@ size_t sp_float_format(sp_float f, char out[64]) {
   int neg = signbit(f);
   char digits[32]; int dlen;
   int exp = sp_float_shortest(neg ? -f : f, digits, &dlen);
+#if SPINEL_FLOAT32
+  sp_float32_shortest(neg ? -f : f, digits, &dlen, &exp);
+#endif
   int decpt = exp + 1;   /* number of digits before the decimal point in fixed form */
   int o = 0;
   if (neg) out[o++] = '-';
@@ -1090,11 +1123,13 @@ SP_CONSTRUCTOR static void sp_alloc_report_boot(void) {
 #endif
     /* SA_RESTART: asking for a report must not turn an in-flight read(2) into
        an EINTR the program never expected to handle. */
+#if !SPINEL_BARE_METAL /* Not on the MCU */
     { struct sigaction sa; memset(&sa, 0, sizeof sa);
       sa.sa_handler = sp_alloc_report_handler;
       sigemptyset(&sa.sa_mask);
       sa.sa_flags = SA_RESTART;
       sigaction(sp_resolve_report_signal(), &sa, NULL); }
+#endif
     atexit(sp_alloc_report_dump);
   }
 }

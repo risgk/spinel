@@ -206,7 +206,7 @@ class Integer
         # CRuby's num_remainder answers the receiver itself, not r - other;
         # a Bignum's remainder by a Float is the Float fmod, the receiver as
         # a Float)
-        if other.is_a?(Float) && (r > 1.7976931348623157e+308 || r < -1.7976931348623157e+308)
+        if other.is_a?(Float) && (r > Float::MAX || r < -Float::MAX)
           self >= -4611686018427387904 && self < 4611686018427387904 ? self : self.to_f
         else
           r - other

@@ -83,7 +83,30 @@ extern int sp_active_workers;        /* live worker count; sp_sched.c */
 #error "spinel: unsupported intptr_t width (need 32- or 64-bit)"
 #endif
 typedef intptr_t sp_int;
+/* For the MCU: Float is float where SPINEL_FLOAT32 is 1, which is the default here (Spinel's
+   would be 0, double). The runtime is written in sp_float, so this is the one place that decides,
+   and the generated code's Float literals and constants follow it (SP_FLT and the rest, below). */
+#ifndef SPINEL_FLOAT32
+#define SPINEL_FLOAT32 0
+#endif
+#if SPINEL_FLOAT32
+typedef float sp_float;
+#define SP_FLT(x) x##f
+#define SP_FLT_MAX FLT_MAX
+#define SP_FLT_MIN FLT_MIN
+#define SP_FLT_EPSILON FLT_EPSILON
+#define SP_FLT_INFINITY INFINITY
+#define SP_FLT_DIG FLT_DIG
+#define SP_FLT_MANT_DIG FLT_MANT_DIG
+#define SP_FLT_MAX_EXP FLT_MAX_EXP
+#define SP_FLT_MIN_EXP FLT_MIN_EXP
+#define SP_FLT_MAX_10_EXP FLT_MAX_10_EXP
+#define SP_FLT_MIN_10_EXP FLT_MIN_10_EXP
+#define SP_FLT_PI ((float)M_PI)
+#define SP_FLT_E ((float)M_E)
+#else
 typedef double sp_float;
+#endif
 /* How the generated code spells a Float literal (SP_FLT(0.5)) and the constants of Float and Math,
    so that the runtime, not the generated code, decides what a Float is. With sp_float as double
    they are the literal itself and the C constants of double, and the C is as it was. A runtime
@@ -103,6 +126,27 @@ typedef double sp_float;
 #define SP_FLT_MIN_10_EXP DBL_MIN_10_EXP
 #define SP_FLT_PI M_PI
 #define SP_FLT_E M_E
+#endif
+/* For the MCU: no OS under the program, so the parts of the runtime that need POSIX are left out
+   where SPINEL_BARE_METAL is 1, which is the default here (Spinel's would be 0). The simulators
+   build the runtime the same way, as the device has it. */
+#ifndef SPINEL_BARE_METAL
+#define SPINEL_BARE_METAL 0
+#endif
+/* For the MCU: one-String mode in every file of the runtime, as the generated code defines it and
+   as Spinel compiles its own runtime archive (-DSP_ONE_STRING), which a sketch has no flag for. */
+#ifndef SP_ONE_STRING
+#define SP_ONE_STRING 1
+#endif
+/* For the MCU, as Spinel's own newlib build sets them (lib/newlib, docs/newlib.md): no signal
+   handler installed, and no tables for SPINEL_ALLOC_REPORT, which needs the environment. */
+#if SPINEL_BARE_METAL
+#ifndef SP_NO_SIGNALS
+#define SP_NO_SIGNALS 1
+#endif
+#ifndef SP_NO_ALLOC_REPORT
+#define SP_NO_ALLOC_REPORT 1
+#endif
 #endif
 typedef bool sp_bool;
 

@@ -9357,8 +9357,8 @@ sp_bool sp_class_frozen_id(sp_int cls_id) {
 /* Float#round(half:) tie-breaking: :even is banker's rounding (rint under
    the default FE_TONEAREST), :down rounds ties toward zero. (:up is the
    plain round().) */
-double sp_round_half_even(double x) { return rint(x); }
-double sp_round_half_down(double x) { return x >= 0 ? ceil(x - 0.5) : floor(x + 0.5); }
+sp_float sp_round_half_even(sp_float x) { return rint(x); }
+sp_float sp_round_half_down(sp_float x) { return x >= 0 ? ceil(x - 0.5) : floor(x + 0.5); }
 /* Frozen flag of a builtin array, matching what sp_*Array_splice check (the
    struct field, which the promote path would otherwise bypass by building a new
    array, and which lets us check frozen up front before any GC root is live). */
@@ -10347,14 +10347,14 @@ const int64_t *sp_ffi_int_array_data(sp_RbVal v) { v = sp_arr_res(v);SP_GC_ROOT_
   sp_raise_cls("TypeError", "no implicit conversion into an FFI :int_array");
   return (const int64_t *)0;  /* unreached */
 }
-const double *sp_ffi_float_array_data(sp_RbVal v) { v = sp_arr_res(v);SP_GC_ROOT_RBVAL(v);
+const sp_float *sp_ffi_float_array_data(sp_RbVal v) { v = sp_arr_res(v);SP_GC_ROOT_RBVAL(v);
   if (v.tag == SP_TAG_OBJ && v.cls_id == SP_BUILTIN_FLT_ARRAY)
     return sp_FloatArray_ffi_data((sp_FloatArray *)v.v.p);
   if (v.tag == SP_TAG_OBJ && v.cls_id == SP_BUILTIN_POLY_ARRAY)
     return sp_PolyArray_ffi_float_data((sp_PolyArray *)v.v.p);
-  if (v.tag == SP_TAG_NIL) return (const double *)0;
+  if (v.tag == SP_TAG_NIL) return (const sp_float *)0;
   sp_raise_cls("TypeError", "no implicit conversion into an FFI :float_array");
-  return (const double *)0;  /* unreached */
+  return (const sp_float *)0;  /* unreached */
 }
 /* FFI array hand-off. Concrete arrays expose their element storage zero-copy
    (sp_int/sp_float are int64/double on 64-bit targets). A poly_array can't
@@ -10367,10 +10367,10 @@ const int64_t *sp_PolyArray_ffi_int_data(sp_PolyArray *a) {SP_GC_ROOT(a);
   for (sp_int i = 0; i < a->len; i++) buf[i] = (int64_t)a->data[i].v.i;
   return buf;
 }
-const double *sp_PolyArray_ffi_float_data(sp_PolyArray *a) {SP_GC_ROOT(a);
-  if (!a || a->len <= 0) return (const double *)0;
-  double *buf = (double *)sp_gc_alloc_nogc((size_t)a->len * sizeof(double), NULL, NULL);
-  for (sp_int i = 0; i < a->len; i++) buf[i] = (double)a->data[i].v.f;
+const sp_float *sp_PolyArray_ffi_float_data(sp_PolyArray *a) {SP_GC_ROOT(a);
+  if (!a || a->len <= 0) return (const sp_float *)0;
+  sp_float *buf = (sp_float *)sp_gc_alloc_nogc((size_t)a->len * sizeof(sp_float), NULL, NULL);
+  for (sp_int i = 0; i < a->len; i++) buf[i] = a->data[i].v.f;
   return buf;
 }
 /* Element count of an array-kind value, or -1 if `el` is not an array (a

@@ -1222,10 +1222,26 @@ sp_RbVal sp_float_numerator(sp_float f);
    NaN (which fails both tests), Infinity and an out-of-range value go to the
    raising body in sp_cold.c. The range is exactly the one that body checks. */
 sp_int sp_float_to_i_checked_slow(sp_float f);
+#if SPINEL_BARE_METAL
+/* For the MCU: Float#to_i, which the generated code calls every sample in a synth (index =
+   pitch.to_i and the like), without the checks the released one makes (a NaN or an infinity raises
+   FloatDomainError, a Float past the range of sp_int RangeError), as Integer arithmetic goes
+   without its overflow check (SP_INT_OVERFLOW_MODE_WRAP, spinel_rt_mcu_head.h): on the MCU a raise
+   stops the sound as surely as a wrong value would, so the checks buy nothing there, and a synth
+   makes several conversions a sample. Such a Float comes out as the processor's conversion makes
+   it, which C leaves undefined (the Cortex-M33's VCVT: 0 for a NaN, the nearest end of the range
+   otherwise; x86's, the lowest value of the range, for the simulators, which build the runtime the
+   same way); an index made from it and read out of an array's range reads nil (0.0), as any index
+   out of range does. */
+static inline sp_int sp_float_to_i_checked(sp_float f) {
+  return (sp_int)f;
+}
+#else
 static inline sp_int sp_float_to_i_checked(sp_float f) {
   if (SP_LIKELY(f >= (sp_float)INTPTR_MIN && f < -(sp_float)INTPTR_MIN)) return (sp_int)f;
   return sp_float_to_i_checked_slow(f);
 }
+#endif
 
 /* Machine-integer arguments use NUM2LONG's RangeError, unlike Float#to_i. */
 SP_NORETURN SP_COLD void sp_float_arg_range_error(sp_float f);
@@ -1484,8 +1500,8 @@ sp_bool sp_class_frozen_id(sp_int cls_id);
 sp_int sp_class_civ_slot(sp_Class k, sp_int nb);
 
 /* ---- rounding helpers relocated from spinel_rt.h (0 optcarrot uses). ---- */
-double sp_round_half_even(double x);
-double sp_round_half_down(double x);
+sp_float sp_round_half_even(sp_float x);
+sp_float sp_round_half_down(sp_float x);
 
 /* ---- BigRational (Bignum-denominator Rational, #2469): 0 optcarrot
    uses. sp_Bigint is forward-declared above (box_bigint); the specific
@@ -1506,7 +1522,7 @@ sp_Bigint *sp_bigint_mul(sp_Bigint *a, sp_Bigint *b);
 int sp_bigint_cmp(sp_Bigint *a, sp_Bigint *b);
 char *sp_str_alloc_ext(size_t len);   /* non-inline sp_str_alloc; see sp_alloc.c */
 const char *sp_bigint_to_s(sp_Bigint *b);
-double sp_bigint_to_double(sp_Bigint *b);
+double sp_bigint_to_double(sp_Bigint *b);   /* for the MCU: double, as sp_bigint.c defines it */
 void sp_brat_scan(void *p);
 sp_RbVal sp_box_brat(sp_Bigint *num, sp_Bigint *den);
 sp_RbVal sp_box_brat_norm(sp_Bigint *num, sp_Bigint *den);   /* promote: small when it fits */
@@ -1537,9 +1553,9 @@ void sp_marv_raise(const char *cls, const char *msg);
 /* ---- FFI array data pointers, array-kind length probe, sp_Class
    unboxing: relocated from spinel_rt.h (0 optcarrot uses). ---- */
 const int64_t *sp_ffi_int_array_data(sp_RbVal v);
-const double *sp_ffi_float_array_data(sp_RbVal v);
+const sp_float *sp_ffi_float_array_data(sp_RbVal v);
 const int64_t *sp_PolyArray_ffi_int_data(sp_PolyArray *a);
-const double *sp_PolyArray_ffi_float_data(sp_PolyArray *a);
+const sp_float *sp_PolyArray_ffi_float_data(sp_PolyArray *a);
 sp_int sp_array_kind_len(sp_RbVal el);
 sp_Class sp_unbox_class(sp_RbVal v);
 

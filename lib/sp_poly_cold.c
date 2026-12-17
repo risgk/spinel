@@ -944,12 +944,16 @@ static const char *sp_poly_to_s_impl(sp_RbVal v, size_t *length)
         case SP_BUILTIN_DIR: return sp_Dir_to_s((sp_Dir *)v.v.p);
         /* Process::Status#to_s, as the typed arm renders it ("pid N exit 3"):
            a boxed one (an interpolation, String(), a join) fell through to "" */
+#if !SPINEL_BARE_METAL   /* for the MCU: no processes */
         case SP_BUILTIN_PROCESS_STATUS: return sp_process_status_str((sp_ProcessStatus *)v.v.p, 0);
+#endif
         /* Addrinfo#to_s is its packed sockaddr, as the typed arm answers */
+#if !SPINEL_BARE_METAL   /* for the MCU: no sockets */
         case SP_BUILTIN_ADDRINFO: {
           extern const char *sp_addrinfo_to_sockaddr(sp_Addrinfo *a);
           return sp_display_counted_bytes(sp_addrinfo_to_sockaddr((sp_Addrinfo *)v.v.p), length);
         }
+#endif
         case SP_BUILTIN_TIME_RANGE: return sp_trange_to_s((sp_TimeRange *)v.v.p);
         case SP_BUILTIN_OBJ_RANGE: return sp_orange_to_s((sp_ObjRange *)v.v.p);
         case SP_BUILTIN_FIBER: return sp_Fiber_inspect((sp_Fiber *)v.v.p);
@@ -1389,10 +1393,14 @@ const char *sp_poly_inspect(sp_RbVal v)
         case SP_BUILTIN_RANDOM: if (v.v.p) return sp_Random_inspect((sp_Random *)v.v.p); return SPL("#<Object>");
         /* Process::Status#inspect ("#<Process::Status: pid N exit 3>"): a boxed
            one (an element of an Array) showed the address below */
+#if !SPINEL_BARE_METAL   /* for the MCU: no processes */
         case SP_BUILTIN_PROCESS_STATUS: return sp_process_status_str((sp_ProcessStatus *)v.v.p, 1);
+#endif
         /* #<Addrinfo: 127.0.0.1:53 UDP>, as the typed inspect renders it: a
            boxed one (an element of recvfrom's pair) showed the address below */
+#if !SPINEL_BARE_METAL   /* for the MCU: no sockets */
         case SP_BUILTIN_ADDRINFO: return sp_addrinfo_inspect((sp_Addrinfo *)v.v.p);
+#endif
         default:
           /* a user object: the generated per-class ivar walk renders
              #<Name:0x... @a=..., ...> like CRuby's default inspect */
@@ -3327,6 +3335,7 @@ sp_RbVal sp_process_redirect_value(sp_RbVal opts, int slot, sp_bool *found, int 
 /* The open flags of a mode of a redirection to a file: an Integer as it
    is, or "r", "w", "a" with "+" and the "b" and "t" that change nothing
    here; -1 for another String. */
+#if !SPINEL_BARE_METAL   /* for the MCU: needs what the MCU lacks */
 static int sp_process_mode_flags(sp_RbVal mode) {
   if (mode.tag == SP_TAG_INT) return (int)mode.v.i;
   if (!sp_rbval_is_string(mode)) return -1;
@@ -3343,9 +3352,11 @@ static int sp_process_mode_flags(sp_RbVal mode) {
     default: return -1;
   }
 }
+#endif
 /* A standard stream sent to `[path]`, `[path, mode]` or `[path, mode,
    perm]`: the file opened as File.open reads them, with the default of the
    slot for no mode. The fd is this spawn's (owned[slot]). */
+#if !SPINEL_BARE_METAL   /* for the MCU: needs what the MCU lacks */
 int sp_process_open_redirect_array(sp_RbVal v, int slot, int *owned) {
   sp_int n = sp_poly_length(v);
   sp_RbVal path = sp_poly_arr_get(v, 0);
@@ -3355,6 +3366,7 @@ int sp_process_open_redirect_array(sp_RbVal v, int slot, int *owned) {
   if (n > 3 || flags < 0 || perm.tag != SP_TAG_INT) sp_process_spawn_fail(owned, "ArgumentError", "wrong exec redirect action");
   return sp_process_open_redirect_flags(sp_rbval_string_bytes(path), flags, (int)perm.v.i, slot, owned);
 }
+#endif
 static void sp_process_past_std_push(sp_PolyArray *a, int dst, int kind, sp_int src, sp_RbVal path, int flags, int perm) {
   sp_PolyArray_push(a, sp_box_int(dst));
   sp_PolyArray_push(a, sp_box_int(kind));
@@ -3375,6 +3387,7 @@ static void sp_process_past_std_push(sp_PolyArray *a, int dst, int kind, sp_int 
    open file: those after the first are dups of it in the child, of the
    standard stream of the group when it has one. nil when the options have
    no such key. */
+#if !SPINEL_BARE_METAL   /* for the MCU: needs what the MCU lacks */
 sp_RbVal sp_process_redirect_past_std(sp_RbVal opts) {
   SP_GC_ROOT_RBVAL(opts);
   if (sp_json_kind(opts) != 2) return sp_box_nil();
@@ -3440,6 +3453,7 @@ sp_RbVal sp_process_redirect_past_std(sp_RbVal opts) {
 #endif
   return a ? sp_box_poly_array(a) : sp_box_nil();
 }
+#endif
 
 /* What a user #to_int answered, reached through the generated bridge
    (sp_obj_to_int_sw) when its answer is not statically an Integer. CRuby's
@@ -4240,7 +4254,7 @@ sp_bool sp_poly_eq_slow(sp_RbVal a, sp_RbVal b) { a = sp_arr_res(a); b = sp_arr_
     if (_ca && _cb) return sp_complex_eq(*(sp_Complex *)a.v.p, *(sp_Complex *)b.v.p);
     if ((_ca || _cb) && sp_poly_tower_p(a) && sp_poly_tower_p(b)) {
       /* (the real side against the real part, by the real == below: an
-         Integer past 2**53 is not the double next to it) */
+         Integer past 2**53 is not the sp_float next to it) */
       sp_Complex _z = *(sp_Complex *)(_ca ? a : b).v.p;
       if (sp_complex_im_f(_z) != 0) return FALSE;
       /* (a real part past 2**63 is a new Bignum, rooted while the
@@ -4668,8 +4682,8 @@ sp_int sp_rbval_hash_key(sp_RbVal v) {
     }
     /* -0.0 and 0.0 are eql?, so they must hash alike: normalize the sign of
        zero away before hashing the bits (#3651). */
-    case SP_TAG_FLT: { double f = v.v.f == 0.0 ? 0.0 : v.v.f;
-                       uint64_t b; memcpy(&b, &f, sizeof(b)); return (sp_int)b; }
+    case SP_TAG_FLT: { sp_float f = v.v.f == 0.0 ? 0.0 : v.v.f;
+                       uint64_t b = 0; memcpy(&b, &f, sizeof(f)); return (sp_int)b; }
     case SP_TAG_OBJ:
       v = sp_arr_res(v);
       if (sp_aseq_boxed_p(v)) return sp_aseq_hash((sp_Enumerator *)v.v.p);
@@ -4779,8 +4793,8 @@ sp_int sp_rbval_hash_key(sp_RbVal v) {
            a beginless Float-end Range matches SP_BUILTIN_FLOAT_RANGE's hash */
         if (rg && rg->fe && rg->nobeg) {
           uint64_t bf, bl;
-          double f = -HUGE_VAL, l = rg->fend == 0.0 ? 0.0 : rg->fend;
-          memcpy(&bf, &f, sizeof bf); memcpy(&bl, &l, sizeof bl);
+          sp_float f = -HUGE_VAL, l = rg->fend == 0.0 ? 0.0 : rg->fend;
+          bf = 0; memcpy(&bf, &f, sizeof(f)); bl = 0; memcpy(&bl, &l, sizeof(l));
           return (sp_int)(((bf * 31u) ^ bl) * 2u + (uint64_t)(rg->fe == 2 ? 1 : 0));
         }
         if (rg && rg->fe) {
@@ -4804,8 +4818,8 @@ sp_int sp_rbval_hash_key(sp_RbVal v) {
         sp_FloatRange *fr = (sp_FloatRange *)v.v.p;
         if (!fr) return 0;
         uint64_t bf, bl;
-        double f = fr->first == 0.0 ? 0.0 : fr->first, l = fr->last == 0.0 ? 0.0 : fr->last;
-        memcpy(&bf, &f, sizeof bf); memcpy(&bl, &l, sizeof bl);
+        sp_float f = fr->first == 0.0 ? 0.0 : fr->first, l = fr->last == 0.0 ? 0.0 : fr->last;
+        bf = 0; memcpy(&bf, &f, sizeof(f)); bl = 0; memcpy(&bl, &l, sizeof(l));
         return (sp_int)(((bf * 31u) ^ bl) * 2u + (uint64_t)(fr->excl ? 1 : 0));
       }
       if (v.cls_id == SP_BUILTIN_COMPLEX) {
@@ -4815,8 +4829,8 @@ sp_int sp_rbval_hash_key(sp_RbVal v) {
         if (!cx) return 0;
         uint64_t br, bi;
         sp_float re = sp_complex_re_f(*cx), im = sp_complex_im_f(*cx);
-        memcpy(&br, &re, sizeof br);
-        memcpy(&bi, &im, sizeof bi);
+        br = 0; memcpy(&br, &re, sizeof(re));
+        bi = 0; memcpy(&bi, &im, sizeof(im));
         /* a -0.0 part hashes as 0.0: Complex(-0.0, 1) is eql? to Complex(0.0, 1) */
         if (re == 0.0) br = 0;
         if (im == 0.0) bi = 0;
@@ -5207,7 +5221,7 @@ sp_RbVal sp_poly_index_poly(sp_RbVal recv, sp_RbVal idx) { recv = sp_arr_res(rec
       sp_Rational q = *(sp_Rational *)idx.v.p;
       return sp_poly_index_poly(recv, sp_box_int(q.den ? q.num / q.den : 0));
     }
-    double f = sp_poly_to_f(idx);
+    sp_float f = sp_poly_to_f(idx);
     if (f > -9.2e18 && f < 9.2e18) return sp_poly_index_poly(recv, sp_box_int((sp_int)f));
   }
   if (SP_UNLIKELY(idx.tag == SP_TAG_FLT) && recv.tag == SP_TAG_OBJ && recv.cls_id == SP_BUILTIN_MATCHDATA) {
@@ -9784,10 +9798,14 @@ sp_PolyArray *sp_sock_addr_rl(sp_File *f, int peer, int rl) {
 sp_int sp_process_clock_arg(sp_RbVal v, int res) {
   if (v.tag == SP_TAG_SYM) {
     const char *nm = sp_sym_to_s((sp_sym)v.v.i);
+#if !SPINEL_BARE_METAL   /* for the MCU: not a clock of its <time.h> */
     if (strcmp(nm, "CLOCK_MONOTONIC") == 0) return (sp_int)CLOCK_MONOTONIC;
+#endif
     if (strcmp(nm, "CLOCK_REALTIME") == 0) return (sp_int)CLOCK_REALTIME;
+#if !SPINEL_BARE_METAL   /* for the MCU: not a clock of its <time.h> */
     if (strcmp(nm, "CLOCK_PROCESS_CPUTIME_ID") == 0) return (sp_int)CLOCK_PROCESS_CPUTIME_ID;
     if (strcmp(nm, "CLOCK_THREAD_CPUTIME_ID") == 0) return (sp_int)CLOCK_THREAD_CPUTIME_ID;
+#endif
     sp_raise_cls("Errno::EINVAL", sp_sprintf("Invalid argument - %s(:%s)", res ? "clock_getres" : "clock_gettime", nm));
   }
   return sp_poly_arg_int_chk(v);
@@ -9796,7 +9814,7 @@ sp_int sp_process_clock_arg(sp_RbVal v, int res) {
 sp_RbVal sp_process_clock_dyn(sp_int clock_id, sp_RbVal unit, int res) {
   const char *u = unit.tag == SP_TAG_NIL ? "float_second"
                 : unit.tag == SP_TAG_SYM ? sp_sym_to_s((sp_sym)unit.v.i) : NULL;
-  int64_t div = 0; double fdiv = 0;
+  int64_t div = 0; sp_float fdiv = 0;
   if (!u) {}
   else if (strcmp(u, "nanosecond") == 0) div = 1;
   else if (strcmp(u, "microsecond") == 0) div = 1000;
@@ -10100,7 +10118,7 @@ sp_RbVal sp_poly_prec_n(sp_RbVal v, sp_int n, int op) {
   if (SP_UNLIKELY(v.tag == SP_TAG_OBJ && v.cls_id == SP_BUILTIN_TIME && v.v.p) && op != SP_PREC_TRUNC)
     return sp_box_timev(sp_timev_round_to(*(sp_Time *)v.v.p, n, op == SP_PREC_CEIL ? 1 : 0));
   if (v.tag == SP_TAG_FLT) {
-    double x = v.v.f;
+    sp_float x = v.v.f;
     if (n > 0) return sp_box_float(sp_float_prec_op(x, n, op));
     return sp_float_round_digits_v(op == SP_PREC_FLOOR ? 'f' : op == SP_PREC_CEIL ? 'c' : 't', x, n, -1);
   }
@@ -10133,8 +10151,8 @@ sp_float sp_bigint_fdiv(sp_Bigint *x, sp_Bigint *y) {
   if (sp_bigint_fits_int(y)) {
     int64_t iy = sp_bigint_to_int(y);
     if (iy >= -(INT64_C(1) << 62) && iy < (INT64_C(1) << 62)) {
-      double dx = sp_bigint_to_double(x);
-      if (!isinf(dx)) return dx / (double)iy;
+      sp_float dx = sp_bigint_to_double(x);
+      if (!isinf(dx)) return dx / (sp_float)iy;
     }
   }
   int64_t ey = (int64_t)sp_bigint_bit_length(sp_bigint_abs_v(y)) - 64;
@@ -10144,7 +10162,7 @@ sp_float sp_bigint_fdiv(sp_Bigint *x, sp_Bigint *y) {
   else if (ex > 0) ex = 0;
   if (ex) x = sp_bigint_shr(x, ex);
   int neg = (sp_bigint_sign(x) < 0) != (sp_bigint_sign(y) < 0);
-  double d = sp_bigint_to_double(sp_bigint_div(sp_bigint_abs_v(x), sp_bigint_abs_v(y)));
+  sp_float d = sp_bigint_to_double(sp_bigint_div(sp_bigint_abs_v(x), sp_bigint_abs_v(y)));
   int64_t e = ex - ey;
   d = e > 4096 ? (d == 0.0 ? 0.0 : HUGE_VAL) : e < -4096 ? 0.0 : ldexp(d, (int)e);
   return neg ? -d : d;
@@ -10164,7 +10182,7 @@ sp_RbVal sp_poly_remainder(sp_RbVal a, sp_RbVal b) {
       sp_poly_is_exact_num(a) && sp_poly_is_exact_num(b))
     return sp_rat_mod_v(a, b, 1, NULL);
   /* Two exact operands answer exactly, as the typed path does: reading a
-     Rational through a double turned `Rational(3,4).remainder(2)` into 0.75
+     Rational through a sp_float turned `Rational(3,4).remainder(2)` into 0.75
      where CRuby (and spinel's own typed arm) answer (3/4). */
   if (!(a.tag == SP_TAG_FLT || b.tag == SP_TAG_FLT) &&
       (sp_poly_is_rational(a) || sp_poly_is_rational(b))) {
@@ -10185,7 +10203,7 @@ sp_RbVal sp_poly_remainder(sp_RbVal a, sp_RbVal b) {
   if (b.tag == SP_TAG_FLT && (sp_poly_is_rational(a) || (sp_poly_is_brat(a) && a.v.p))) {
     int sa = sp_poly_is_rational(a) ? (sp_poly_as_rational(a).num > 0) - (sp_poly_as_rational(a).num < 0)
                                     : sp_bigint_sign(((sp_BigRational *)a.v.p)->num);
-    double y = b.v.f, z = sp_rat_fmod_f(sp_poly_to_f_with_rational(a), y);
+    sp_float y = b.v.f, z = sp_rat_fmod_f(sp_poly_to_f_with_rational(a), y);
     if (z != 0.0 && sa != 0 && (sa < 0) != (y < 0)) return isinf(y) ? a : sp_box_float(z - y);
     return sp_box_float(z);
   }
@@ -11067,7 +11085,7 @@ sp_Time sp_timev_add_sub_unit(sp_Time t, sp_RbVal sub, int64_t per) {
 #if SP_HAVE_INT128 && INTPTR_MAX > INT32_MAX
   else if (sub.tag == SP_TAG_FLT && isfinite(sub.v.f)) {
     int e;
-    double m = frexp(sub.v.f, &e);
+    sp_float m = frexp(sub.v.f, &e);
     int64_t mi = (int64_t)(m * 9007199254740992.0);
     e -= 53;
     while (mi && !(mi & 1)) { mi >>= 1; e++; }
@@ -11078,14 +11096,14 @@ sp_Time sp_timev_add_sub_unit(sp_Time t, sp_RbVal sub, int64_t per) {
   if (have && r.den > 0 && r.den <= INT64_MAX / per) return sp_timev_add_rat(t, (int64_t)r.num, (int64_t)r.den * per, 0);
   /* past what the exact terms hold: whole seconds and the rest apart (the
      rest's bits below the nanosecond are dropped) */
-  double f = sp_poly_to_f_with_rational(sub);
+  sp_float f = sp_poly_to_f_with_rational(sub);
   if (SP_UNLIKELY(!isfinite(f))) sp_raise_cls("FloatDomainError", isnan(f) ? "NaN" : f > 0 ? "Infinity" : "-Infinity");
-  double m = fmod(f, (double)per), q = (f - m) / (double)per;
+  sp_float m = fmod(f, (sp_float)per), q = (f - m) / (sp_float)per;
   if (SP_UNLIKELY(q >= 9223372036854775808.0 || q < -9223372036854775808.0))
     sp_raise_cls("RangeError", "bignum too big to convert into 'long'");
   if (SP_UNLIKELY(__builtin_add_overflow(t.tv_sec, (int64_t)q, &t.tv_sec)))
     sp_raise_cls("RangeError", "bignum too big to convert into 'long'");
-  return sp_timev_add_nsec(t, (int64_t)floor(m * (double)(1000000000 / per)));
+  return sp_timev_add_nsec(t, (int64_t)floor(m * (sp_float)(1000000000 / per)));
 }
 /* Time.utc / Time.local's seventh argument, a count of microseconds of any
    real kind: an Integer as it is, a Float or a Rational exactly */
@@ -11094,7 +11112,7 @@ sp_Time *sp_time_with_usec_v(const sp_Time *t, sp_RbVal usec) {
   /* (a String reads as Integer(str, 10) does) */
   if (sp_rbval_is_string(usec)) { SP_GC_ROOT(t); usec = sp_kernel_Integer_val(usec, 10, 1); }
   if (usec.tag == SP_TAG_INT) return sp_time_with_usec(t, usec.v.i);
-  double f = sp_poly_to_f_with_rational(usec);
+  sp_float f = sp_poly_to_f_with_rational(usec);
   if (!(f >= 0 && f < 1000000)) sp_raise_cls("ArgumentError", "subsecx out of range");
   sp_Time x = *t;
   x.lfix = 0; x.tv_nsec = 0; x.rn = x.rd = 0;
@@ -12524,6 +12542,7 @@ const char *sp_File_gets(sp_File *f) {
   return sp_File_gets_sep(f, sp_rs_set ? sp_rs : SPL("\n"), 0, 0);
 }
 
+#if !SPINEL_BARE_METAL   /* for the MCU: needs what the MCU lacks */
 const char *sp_File_pread(sp_File *f, sp_int len, sp_int off) {
   SP_GC_ROOT(f);   /* `File.new(path).pread(n, off)` holds the handle nowhere else */
   sp_pread_check(f, len, 0);
@@ -12537,7 +12556,9 @@ const char *sp_File_pread(sp_File *f, sp_int len, sp_int off) {
   sp_str_mark_binary(buf);   /* pread answers ASCII-8BIT, as CRuby */
   return buf;
 }
+#endif
 
+#if !SPINEL_BARE_METAL   /* for the MCU: needs what the MCU lacks */
 const char *sp_File_pread_or_nil(sp_File *f, sp_int len, sp_int off) {
   SP_GC_ROOT(f);   /* `File.new(path).pread(n, off, buf)` holds the handle nowhere else */
   sp_pread_check(f, len, 1);
@@ -12551,6 +12572,7 @@ const char *sp_File_pread_or_nil(sp_File *f, sp_int len, sp_int off) {
   sp_str_mark_binary(buf);
   return buf;
 }
+#endif
 
 const char *sp_File_read(sp_File *f) {
   SP_GC_ROOT(f);   /* `IO.for_fd(fd).read` holds the handle nowhere else */
@@ -12632,11 +12654,11 @@ int64_t sp_time_zone_val_off(sp_RbVal z, int *is_utc_out) {
   if (z.tag == SP_TAG_INT) off = z.v.i;
   else if (z.tag == SP_TAG_BIGINT) sp_raise_cls("ArgumentError", "utc_offset out of range");
   else if (z.tag == SP_TAG_FLT || (z.tag == SP_TAG_OBJ && z.cls_id == SP_BUILTIN_RATIONAL && z.v.p)) {
-    double f; int whole;
+    sp_float f; int whole;
     if (z.tag == SP_TAG_FLT) { f = z.v.f; whole = f == floor(f); }
     else {
       sp_Rational q = *(sp_Rational *)z.v.p;
-      f = (double)q.num / (double)q.den; whole = q.den == 1;
+      f = (sp_float)q.num / (sp_float)q.den; whole = q.den == 1;
     }
     if (!(fabs(f) < 86400.0)) sp_raise_cls("ArgumentError", "utc_offset out of range");
     if (!whole) sp_raise_cls("NotImplementedError", "a utc_offset of a fraction of a second is not supported");
@@ -13221,8 +13243,8 @@ sp_RbVal sp_poly_fdiv_v(sp_RbVal a, sp_RbVal b) {
 }
 
 sp_RbVal sp_poly_polar_pi(sp_float abs, sp_float ang) {
-  double fi;
-  const double fr = modf(ang, &fi);
+  sp_float fi;
+  const sp_float fr = modf(ang, &fi);
   int pos = fr == +0.5;
   if (pos || fr == -0.5) {
     if ((modf(fi / 2.0, &fi) != fr) ^ pos) abs = -abs;
@@ -13601,7 +13623,7 @@ sp_int sp_rbval_ident_hash(sp_RbVal v) {
     case SP_TAG_INT: case SP_TAG_SYM: x = (uint64_t)v.v.i; break;
     case SP_TAG_BOOL: x = (uint64_t)v.v.b; break;
     case SP_TAG_NIL: x = 0; break;
-    case SP_TAG_FLT: memcpy(&x, &v.v.f, sizeof x); break;
+    case SP_TAG_FLT: x = 0; memcpy(&x, &v.v.f, sizeof(v.v.f)); break;
     case SP_TAG_CLASS: return sp_rbval_hash_key(v);
     default: x = (uint64_t)(uintptr_t)sp_poly_identity_ptr(v); break;
   }
@@ -14305,7 +14327,7 @@ sp_RbVal sp_poly_condvar_wait(sp_RbVal v, sp_RbVal mv, sp_bool has_t, sp_RbVal t
   SP_GC_ROOT_RBVAL(v); SP_GC_ROOT_RBVAL(mv); SP_GC_ROOT_RBVAL(t);
   sp_condvar *cv = sp_poly_as_condvar(v, "wait");
   int timed = has_t && t.tag != SP_TAG_NIL;
-  double s = timed ? sp_poly_time_interval(t) : 0.0;
+  sp_float s = timed ? sp_poly_time_interval(t) : 0.0;
   if (timed && s != s) sp_raise_cls("RangeError", "NaN out of Time range");
   if (timed && isinf(s) && s > 0) sp_raise_cls("RangeError", "Inf out of Time range");
   if (timed && s < 0.0) sp_raise_cls("ArgumentError", "time interval must not be negative");
@@ -15052,7 +15074,7 @@ static void sp_trange_step_gen(sp_Fiber *f) {
   sp_RbVal st = cap->step;
   if (!(st.tag == SP_TAG_INT || st.tag == SP_TAG_FLT || st.tag == SP_TAG_BIGINT || sp_poly_is_rational(st)))
     sp_raise_cls("TypeError", sp_sprintf("can't convert %s into an exact number", sp_poly_class_name(st)));
-  double secs = sp_poly_to_f_with_rational(st);
+  sp_float secs = sp_poly_to_f_with_rational(st);
   while (sp_trange_step_on(r, t, secs)) {
     sp_Fiber_yield(sp_box_time(t));
     t = sp_trange_step_next(r, t, secs);
@@ -15560,7 +15582,7 @@ sp_bool sp_poly_has_binop(sp_RbVal recv, const char *op) { recv = sp_arr_res(rec
   return FALSE;
 }
 
-sp_RbVal sp_float_clamp_range(double x, sp_Range r) {
+sp_RbVal sp_float_clamp_range(sp_float x, sp_Range r) {
   if (sp_range_excl_end(r) && (r.fe || r.noend == 0))
     sp_raise_cls("ArgumentError", "cannot clamp with an exclusive range");
   /* a begin past the end is out of order, as for the two-argument form (the
@@ -16554,11 +16576,11 @@ void sp_curry_proc_scan(void *p) { sp_gc_mark(p); sp_curry_scan(p); }
 
 void sp_hashproc_cap_scan(void *p) { sp_gc_mark(p); }
 
-int sp_bigint_cmp_f(sp_Bigint *a, double d) {
+int sp_bigint_cmp_f(sp_Bigint *a, sp_float d) {
   if (isnan(d)) return 2;
   if (isinf(d)) return d < 0 ? 1 : -1;
   SP_GC_ROOT(a);
-  double fi = trunc(d);
+  sp_float fi = trunc(d);
   sp_Bigint *bi;
   if (fi > -9223372036854775808.0 && fi < 9223372036854775808.0) bi = sp_bigint_new_int((int64_t)fi);
   else {
@@ -16642,10 +16664,11 @@ int sp_sock_rl_flag(sp_RbVal v) {
   return -1;
 }
 
+#if !SPINEL_BARE_METAL   /* for the MCU: needs what the MCU lacks */
 sp_Tms sp_process_times(void) {
   sp_Tms t;
   struct tms b;
-  double hz = (double)sysconf(_SC_CLK_TCK);
+  sp_float hz = (sp_float)sysconf(_SC_CLK_TCK);
   if (hz <= 0) hz = 100.0;
   if (times(&b) == (clock_t)-1) { t.utime = t.stime = t.cutime = t.cstime = 0.0; return t; }
   t.utime  = (sp_float)b.tms_utime  / hz;
@@ -16654,6 +16677,7 @@ sp_Tms sp_process_times(void) {
   t.cstime = (sp_float)b.tms_cstime / hz;
   return t;
 }
+#endif
 
 sp_RbVal sp_poly_complex_soft_obj(sp_RbVal v) {
   sp_RbVal a;
@@ -16752,9 +16776,9 @@ SP_UNUSED sp_bool sp_range_cover_srange(sp_Range a, sp_StrRange b) {
   return a.excl ? b.last != NULL : 1;
 }
 
-SP_UNUSED int64_t sp_time_sec_split_f(double s, sp_TimeFrac *nsec) {
+SP_UNUSED int64_t sp_time_sec_split_f(sp_float s, sp_TimeFrac *nsec) {
   if (SP_UNLIKELY(!isfinite(s))) sp_raise_cls("FloatDomainError", isnan(s) ? "NaN" : s > 0 ? "Infinity" : "-Infinity");
-  double w = floor(s);
+  sp_float w = floor(s);
   if (SP_UNLIKELY(w >= 9223372036854775808.0 || w < -9223372036854775808.0))
     sp_raise_cls("RangeError", "bignum too big to convert into 'long'");
   /* (s - w is exact: the fraction of a double is a double) */
@@ -18046,7 +18070,7 @@ int sp_poly_queue_push_n(sp_RbVal v, int argc, const sp_RbVal *args) {
 
 sp_File *sp_File_set_timeout(sp_File *f, sp_RbVal value) {
   SP_GC_ROOT(f); SP_GC_ROOT_RBVAL(value);
-  double seconds = 0.0;
+  sp_float seconds = 0.0;
   if (sp_poly_truthy(value)) {
     seconds = sp_poly_time_interval(value);
     if (seconds < 0.0) sp_raise_cls("ArgumentError", "time interval must not be negative");
@@ -18058,7 +18082,7 @@ sp_File *sp_File_set_timeout(sp_File *f, sp_RbVal value) {
 
 sp_RbVal sp_io_wait_timeout_value(sp_File *f, sp_RbVal value, sp_int kind, sp_bool explicit_wait) {
   SP_GC_ROOT(f); SP_GC_ROOT_RBVAL(value);
-  double seconds = explicit_wait ? sp_io_wait_interval(value) : -1.0;
+  sp_float seconds = explicit_wait ? sp_io_wait_interval(value) : -1.0;
   SP_IO_OPEN(f);
   int buffered;
   (void)sp_io_readiness_fd(f, &buffered);
@@ -19737,7 +19761,7 @@ int sp_range_end_cmp(sp_range_end_t a, sp_range_end_t b) {
   if (!a.flt && !b.flt) return (a.i > b.i) - (a.i < b.i);
   if (a.flt && b.flt) return (a.f > b.f) - (a.f < b.f);
   /* an Integer against a Float exactly (#7505); a NaN orders as equal, as
-     the double comparison answered */
+     the sp_float comparison answered */
   int c = a.flt ? -sp_int_flt_cmp(b.i, a.f) : sp_int_flt_cmp(a.i, b.f);
   return c == 2 || c == -2 ? 0 : c;
 }
@@ -21883,9 +21907,9 @@ sp_float sp_range_sum_f(sp_Range r) {
 #endif
 }
 
-sp_RbVal sp_float_round_digits_v(int op, double x, sp_int nd, int md) {
+sp_RbVal sp_float_round_digits_v(int op, sp_float x, sp_int nd, int md) {
   sp_poly_flo_domain_ck(x);
-  double t = op == 'f' ? floor(x) : op == 'c' ? ceil(x) : op == 't' || nd < 0 ? trunc(x)
+  sp_float t = op == 'f' ? floor(x) : op == 'c' ? ceil(x) : op == 't' || nd < 0 ? trunc(x)
            : md == 0 ? sp_round_half_even(x) : md == 2 ? sp_round_half_down(x) : round(x);
   if (t < -(sp_float)INTPTR_MIN && t >= (sp_float)INTPTR_MIN) {
     sp_int v = (sp_int)t, p = -nd;

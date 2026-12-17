@@ -2,6 +2,8 @@
 #ifndef SP_RUNTIME_H
 #define SP_RUNTIME_H
 
+#include "spinel_rt_mcu_head.h"
+
 /* Platform feature-test macros (_DARWIN_C_SOURCE for MAP_ANON) live at the top
    of sp_types.h so every translation unit that includes it defines them before
    the first system header. Must precede <stdio.h>. */
@@ -49,6 +51,7 @@ sp_int sp_String_setbyte(sp_String *s, sp_int i, sp_int v);
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
+#include "spinel_rt_mcu_libm.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <ctype.h>
@@ -56,11 +59,14 @@ sp_int sp_String_setbyte(sp_String *s, sp_int i, sp_int v);
 #include <time.h>
 #include "sp_setjmp.h"
 #include <errno.h>
+#if !SPINEL_BARE_METAL /* Not on the MCU */
 #include <sys/stat.h>
 #include <dirent.h>
 #include <pwd.h>
 #include <sys/times.h>   /* struct tms for Process.times */
+#endif
 
+#if !SPINEL_BARE_METAL /* Not on the MCU */
 #include <unistd.h>
 #include <signal.h>
 #include <sys/resource.h>   /* PRIO_* selectors for Process.getpriority */
@@ -69,6 +75,7 @@ sp_int sp_String_setbyte(sp_String *s, sp_int i, sp_int v);
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
+#endif
 /* malloc_trim is glibc's: the collector (sp_gc.c) returns freed arena pages
    with it after a full cycle, and nowhere else defines it -- not Darwin, not
    the BSDs, not musl. Nothing here calls it; the no-op keeps any generated
@@ -331,15 +338,15 @@ static inline int sp_chunk_fits(sp_int cv, sp_int cb, sp_int chunk, sp_int step,
 /* float %% with an INTEGER zero divisor raises in CRuby (5.0 %% 0), while a
    float zero divisor yields NaN (5.0 %% 0.0) -- the int-divisor emit routes
    here so the check costs nothing on the float-divisor path. */
-static inline double sp_fmod_intdiv(double a, sp_int b) {
+static inline sp_float sp_fmod_intdiv(sp_float a, sp_int b) {
   if (b == 0) sp_raise_cls("ZeroDivisionError", "divided by 0");
-  double r = fmod(a, (double)b);
-  if (r != 0 && ((r < 0) != (b < 0))) r += (double)b;
+  sp_float r = fmod(a, (sp_float)b);
+  if (r != 0 && ((r < 0) != (b < 0))) r += (sp_float)b;
   return r;
 }
-static inline double sp_fmod(double a, double b) {
+static inline sp_float sp_fmod(sp_float a, sp_float b) {
   if (b == 0) sp_raise_cls("ZeroDivisionError", "divided by 0");  /* 5.0 % 0.0 raises in CRuby */
-  double r = fmod(a, b);
+  sp_float r = fmod(a, b);
   if (r != 0.0 && ((r < 0.0) != (b < 0.0))) r += b;
   return r;
 }
@@ -349,17 +356,17 @@ static inline double sp_fmod(double a, double b) {
    up to a whole number (1.0.divmod(0.1) answered [10, 0.0] where CRuby has
    [9, 0.09999999999999995]); then both are moved to the divisor's sign. A
    zero divisor raises; a NaN one answers NaN for both. */
-static inline void sp_flo_divmod(double x, double y, double *divp, double *modp) {
+static inline void sp_flo_divmod(sp_float x, sp_float y, sp_float *divp, sp_float *modp) {
   if (isnan(y)) { *divp = *modp = y; return; }
   if (y == 0.0) sp_raise_cls("ZeroDivisionError", "divided by 0");
-  double mod = (x == 0.0 || (isinf(y) && !isinf(x))) ? x : fmod(x, y);
-  double div = (isinf(x) && !isinf(y)) ? x : round((x - mod) / y);
+  sp_float mod = (x == 0.0 || (isinf(y) && !isinf(x))) ? x : fmod(x, y);
+  sp_float div = (isinf(x) && !isinf(y)) ? x : round((x - mod) / y);
   if (y * mod < 0) { mod += y; div -= 1.0; }
   *divp = div; *modp = mod;
 }
 /* Float#remainder: plain C fmod, but a zero divisor raises the way every other
    Float division-derived operation does (#3649). */
-static inline double sp_fremainder(double a, double b) {
+static inline sp_float sp_fremainder(sp_float a, sp_float b) {
   if (b == 0) sp_raise_cls("ZeroDivisionError", "divided by 0");
   return fmod(a, b);
 }
@@ -639,9 +646,11 @@ sp_RbVal sp_process_wait_flags(sp_int pid, sp_int flags, int pair);   /* the wai
    RUBY_PLATFORM: emit_engine_const_str) */
 
 /* Process.ppid wrapper. */
+#if !SPINEL_BARE_METAL /* Not on the MCU */
 static inline sp_int sp_process_ppid(void) {
   return (sp_int)getppid();
 }
+#endif
 
 static inline int64_t sp_process_clock_units(sp_int clock_id, int64_t ns_per_unit) {
   struct timespec ts;
@@ -1720,7 +1729,7 @@ sp_Bigint *sp_bigint_abs_v(sp_Bigint *b);
 sp_int sp_bigint_bit_length(sp_Bigint *b);
 sp_int sp_bigint_int_size(sp_Bigint *b);   /* Integer#size */
 int64_t sp_bigint_to_int(sp_Bigint *b);
-double sp_bigint_to_double(sp_Bigint *b);
+double sp_bigint_to_double(sp_Bigint *b);   /* for the MCU: double, as sp_bigint.c defines it */
 int sp_bigint_cmp(sp_Bigint *a, sp_Bigint *b);
 sp_Bigint *sp_bigint_new_int(int64_t v);
 sp_Bigint *sp_bigint_new_double(double d);
@@ -1881,13 +1890,13 @@ sp_RbVal sp_box_proc(void *p)        { return sp_box_obj(p, SP_BUILTIN_PROC); }
    principal branch (ln|base| + i*pi), base==0 is 0. Both result components are
    Float-classed (fl = 3). */
 static sp_Complex sp_real_pow_complex(sp_float base, sp_Complex e) {
-  double lr, li;
+  sp_float lr, li;
   if (base > 0)      { lr = log(base);  li = 0; }
   else if (base < 0) { lr = log(-base); li = M_PI; }
   else               { return sp_complex_new(0, 0, 3); }
-  double wr = sp_complex_re_f(e) * lr - sp_complex_im_f(e) * li;
-  double wi = sp_complex_re_f(e) * li + sp_complex_im_f(e) * lr;
-  double m = exp(wr);
+  sp_float wr = sp_complex_re_f(e) * lr - sp_complex_im_f(e) * li;
+  sp_float wi = sp_complex_re_f(e) * li + sp_complex_im_f(e) * lr;
+  sp_float m = exp(wr);
   return sp_complex_new(m * cos(wi), m * sin(wi), 3);
 }
 /* sp_Range_inspect moved to lib/sp_format.c (cold). */
@@ -2037,7 +2046,7 @@ sp_Bigint *sp_bigint_or(sp_Bigint *a, sp_Bigint *b);
 sp_Bigint *sp_bigint_xor(sp_Bigint *a, sp_Bigint *b);
 static sp_Bigint *sp_poly_as_bigint(sp_RbVal v);
 static int sp_bigint_eq_f(sp_Bigint *a, double d);    /* fwd: the exact Bignum/Float pair */
-int sp_bigint_cmp_f(sp_Bigint *a, double d);
+int sp_bigint_cmp_f(sp_Bigint *a, sp_float d);
 sp_RbVal sp_poly_binop_bad(const char *op, sp_RbVal recv, sp_RbVal arg);  /* fwd */
 SP_COLD static const char *sp_stage_recv_args_msg(const char *msg, sp_RbVal recv, sp_int n, sp_RbVal *args);  /* fwd */
 static const char *sp_cmperr_desc(sp_RbVal v);  /* fwd: a failed coerce names its operand this way too */
@@ -4288,7 +4297,7 @@ SP_UNUSED sp_bool sp_frange_cover_frange(sp_FloatRange a, sp_FloatRange b);
 /* Float#clamp(int_range): below the begin answers the begin, past the end
    the end -- the Float written for (1..2.5), where it answered the walk's 2 --
    and an exclusive end with a value cannot clamp */
-sp_RbVal sp_float_clamp_range(double x, sp_Range r);
+sp_RbVal sp_float_clamp_range(sp_float x, sp_Range r);
 /* Range#cover?(float_range) on an Integer range: the operand's ends against
    the largest value the receiver includes (an excluded Integer end is one
    less; an excluded Float end admits only an end that is excluded too) */
@@ -4764,7 +4773,7 @@ static SP_UNUSED sp_int sp_poly_time_field(sp_RbVal v, int i) {
 /* A seconds field split as CRuby splits it: the whole seconds are the
    answer, and *nsec is the fraction of the exact value truncated to
    nanoseconds, so it stays below 1_000_000_000. */
-SP_UNUSED int64_t sp_time_sec_split_f(double s, sp_TimeFrac *nsec);
+SP_UNUSED int64_t sp_time_sec_split_f(sp_float s, sp_TimeFrac *nsec);
 /* Time#subsec (Integer 0 on a whole second, else the exact Rational) and
    Time#to_r: a Time holds what it has below the nanosecond too (sp_Time.rn /
    rd), so both are exact; terms past an int64 are a Rational's RangeError. */
@@ -6145,7 +6154,7 @@ sp_RbVal sp_int_round_digits_v(int op, sp_int v, sp_int nd);
    -- rounded as an Integer. Dividing by 10**-nd in double lost the low
    digits of a value past 2**53. A Float past the word rounds as its
    Bignum. */
-sp_RbVal sp_float_round_digits_v(int op, double x, sp_int nd, int md);
+sp_RbVal sp_float_round_digits_v(int op, sp_float x, sp_int nd, int md);
 
 /* the same into an sp_int slot: past the word is sp_float_fit_i's RangeError */
 static sp_int sp_float_round_digits_i(int op, double x, sp_int nd, int md) {
@@ -7518,7 +7527,7 @@ static sp_RbVal sp_poly_pow(sp_RbVal a, sp_RbVal b) {
     if (dx < 0 && dy != round(dy)) return sp_poly_polar_pi(pow(-dx, dy), dy);
   }
   if (a.tag == SP_TAG_INT && b.tag == SP_TAG_FLT) return sp_box_float(sp_int_pow_float(a.v.i, b.v.f));
-  double r = pow((double)sp_poly_to_f(a), (double)sp_poly_to_f(b));
+  sp_float r = pow((sp_float)sp_poly_to_f(a), (sp_float)sp_poly_to_f(b));
   return sp_box_float((sp_float)r);
 }
 /* `**` on a boxed receiver that may hold a value with no `**` (the emitter
@@ -7922,6 +7931,7 @@ static sp_RbVal sp_poly_shl(sp_RbVal a, sp_RbVal b) { b = sp_arr_res(b);
     }
     if (a.cls_id == SP_BUILTIN_STRBUF && a.v.p)
       return sp_poly_str_shl(a, b);
+#if !SPINEL_BARE_METAL /* Not on the MCU */
     if (a.cls_id == SP_BUILTIN_IO && a.v.p) {
       /* IO#<< through a boxed handle writes and chains (#2802) */
       /* A String operand writes its own byte count; only a stringified value
@@ -7942,6 +7952,7 @@ static sp_RbVal sp_poly_shl(sp_RbVal a, sp_RbVal b) { b = sp_arr_res(b);
       sp_Queue_push((sp_queue *)a.v.p, b);
       return a;
     }
+#endif
     /* A user object with a `<<` method (a Set held as a Hash value, #3174):
        dispatch through the user-binop hook, which mutates it in place and
        returns the receiver -- not the Integer#<< bit-shift fallback below. */
@@ -9455,9 +9466,9 @@ static sp_int sp_hash_slot(sp_int hk) {
 /* A Float part of a value hash: -0.0 and 0.0 are eql?, so they hash alike,
    as the Float key below does. */
 static uint64_t sp_float_hash_bits(sp_float f) {
-  uint64_t b;
+  uint64_t b = 0;
   if (f == 0.0) f = 0.0;
-  memcpy(&b, &f, sizeof b);
+  memcpy(&b, &f, sizeof f);
   return b;
 }
 /* A member's hash: a fixed value when its walk met a container it was
@@ -11089,7 +11100,9 @@ sp_int sp_poly_count_val(sp_RbVal v, sp_RbVal x);
 static sp_int sp_poly_length(sp_RbVal v){ v = sp_arr_res(v);if(v.tag==SP_TAG_OBJ&&v.cls_id==SP_BUILTIN_QUEUE&&v.v.p)return sp_Queue_size((sp_queue*)v.v.p);if(v.tag==SP_TAG_SYM)return sp_sym_name_fn?(sp_int)strlen(sp_sym_name_fn((sp_sym)v.v.i)):0;if(v.tag!=SP_TAG_OBJ)return 0;switch(v.cls_id){case SP_BUILTIN_INT_ARRAY:return sp_IntArray_length((sp_IntArray*)v.v.p);case SP_BUILTIN_FLT_ARRAY:return sp_FloatArray_length((sp_FloatArray*)v.v.p);case SP_BUILTIN_STR_ARRAY:return sp_StrArray_length((sp_StrArray*)v.v.p);case SP_BUILTIN_SYM_ARRAY:return sp_IntArray_length((sp_IntArray*)v.v.p);case SP_BUILTIN_POLY_ARRAY:return sp_PolyArray_length((sp_PolyArray*)v.v.p);case SP_BUILTIN_PTR_ARRAY:return v.v.p?((sp_PtrArray*)v.v.p)->len:0;case SP_BUILTIN_STR_INT_HASH:return sp_StrIntHash_length((sp_StrIntHash*)v.v.p);case SP_BUILTIN_STR_STR_HASH:return sp_StrStrHash_length((sp_StrStrHash*)v.v.p);case SP_BUILTIN_INT_STR_HASH:return sp_IntStrHash_length((sp_IntStrHash*)v.v.p);case SP_BUILTIN_INT_INT_HASH:return sp_IntIntHash_length((sp_IntIntHash*)v.v.p);case SP_BUILTIN_STR_POLY_HASH:return sp_StrPolyHash_length((sp_StrPolyHash*)v.v.p);case SP_BUILTIN_SYM_POLY_HASH:return sp_SymPolyHash_length((sp_SymPolyHash*)v.v.p);case SP_BUILTIN_POLY_POLY_HASH:return sp_PolyPolyHash_length((sp_PolyPolyHash*)v.v.p);
 /* File#size / File::Stat#size on a boxed handle: the file's byte size via its
    path (a poly-held stat handle's .size read this as container length 0) (#3041) */
+#if !SPINEL_BARE_METAL /* Not on the MCU */
 case SP_BUILTIN_IO:{sp_int sp_file_size(const char*);sp_File*_f=(sp_File*)v.v.p;if(_f&&sp_File_path(_f)[0]&&sp_File_path(_f)[0]!='<')return sp_file_size(sp_File_path(_f));return 0;}
+#endif
 case SP_BUILTIN_STRBUF: return v.v.p ? ((sp_String *)v.v.p)->len : 0;
 /* a user object with #to_a (a container-read Set, #3234): its element count */
 default: { sp_RbVal _a = sp_obj_walk_a(v); if (_a.tag == SP_TAG_OBJ) return sp_poly_length(_a); } return 0;}}
@@ -11921,8 +11934,10 @@ static sp_RbVal sp_poly_sample(sp_RbVal v) {
 static sp_RbVal sp_poly_fiber_value(sp_RbVal v) {
   /* (nil has no value: CRuby's NoMethodError, where it answered nil) */
   if (v.tag == SP_TAG_NIL) sp_raise_nomethod(sp_nomethod_msg_args("value", v, 0, NULL));
+#if !SPINEL_BARE_METAL /* Not on the MCU */
   if (v.tag == SP_TAG_OBJ && v.cls_id == SP_BUILTIN_THREAD)
     return sp_Thread_value((sp_thread *)v.v.p);   /* a green thread carried in a poly slot */
+#endif
   if (v.tag == SP_TAG_OBJ && v.cls_id == SP_BUILTIN_FIBER) {
     sp_Fiber *f = (sp_Fiber *)v.v.p;
     if (f->state == 3) return f->yielded_value;   /* already run: cached result, idempotent */
@@ -11964,7 +11979,7 @@ static sp_sym sp_poly_inject_op(sp_RbVal v) {
    limit and nil when it did not, which is why this returns sp_RbVal where
    sp_poly_join returns the joined string. A non-Thread receiver gets the
    TypeError the separator slot would have raised. */
-static sp_RbVal sp_poly_join_timeout(sp_RbVal v, double seconds, const char *argcls) {
+static sp_RbVal sp_poly_join_timeout(sp_RbVal v, sp_float seconds, const char *argcls) {
   if (v.tag == SP_TAG_OBJ && v.cls_id == SP_BUILTIN_THREAD)
     return sp_Thread_join_timeout((sp_thread *)v.v.p, seconds) ? v : sp_box_nil();
   /* the separator slot's own refusal, naming the class the argument was
@@ -17154,7 +17169,7 @@ static int sp_bigint_eq_f(sp_Bigint *a, double d) {
    compared as an integer, and its fraction breaks a tie. Compared as doubles,
    every bignum within half an ulp of the Float came out equal to it:
    `2**64 + 1 > 2.0**64` answered false. */
-int sp_bigint_cmp_f(sp_Bigint *a, double d);
+int sp_bigint_cmp_f(sp_Bigint *a, sp_float d);
 sp_Bigint *sp_bigint_add(sp_Bigint *a, sp_Bigint *b);
 sp_Bigint *sp_bigint_sub(sp_Bigint *a, sp_Bigint *b);
 sp_Bigint *sp_bigint_mul(sp_Bigint *a, sp_Bigint *b);
@@ -17368,5 +17383,7 @@ static SP_UNUSED sp_PolyPolyHash *sp_lit_poly_hash(const sp_RbVal *t) {
   }
   return h;
 }
+
+#include "spinel_rt_mcu_cold.h"
 
 #endif /* SP_RUNTIME_H */

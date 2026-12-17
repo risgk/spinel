@@ -1144,7 +1144,7 @@ typedef struct { uint64_t *k; unsigned char *used; size_t mask; int has_nil; } s
 static inline uint64_t sp_fset_key(sp_float v) {
   if (v == 0.0) return 0ULL;
   uint64_t u;
-  memcpy(&u, &v, sizeof(u));
+  u = 0; memcpy(&u, &v, sizeof(v));
   return u;
 }
 static void sp_fset_init(sp_fset *t, sp_int n) {
