@@ -3133,8 +3133,8 @@ static int emit_backref_gvar(const char *s, Buf *b) {
 
 static int emit_math_const(const char *s, Buf *b) {
   static const BuiltinScopedConstRow rows[] = {
-    {"PI", "SP_FLOAT_PI", SC_RAW},
-    {"E",  "SP_FLOAT_E",  SC_RAW},
+    {"PI", "SP_FLT_PI", SC_RAW},
+    {"E",  "SP_FLT_E",  SC_RAW},
   };
   return EMIT_SCOPED_CONST(rows, s, b);
 }
@@ -3657,19 +3657,19 @@ int emit_builtin_scoped_const(Compiler *c, int par_id, const char *par_nm, const
   }
   if (par_nm && sp_streq(par_nm, "Float")) {
     static const BuiltinScopedConstRow rows[] = {
-      {"MAX",        "SP_FLOAT_MAX",                 SC_RAW},
-      {"MIN",        "SP_FLOAT_MIN",                 SC_RAW},
-      {"EPSILON",    "SP_FLOAT_EPSILON",             SC_RAW},
-      {"INFINITY",   "SP_FLOAT_INFINITY",       SC_RAW},
+      {"MAX",        "SP_FLT_MAX",                 SC_RAW},
+      {"MIN",        "SP_FLT_MIN",                 SC_RAW},
+      {"EPSILON",    "SP_FLT_EPSILON",             SC_RAW},
+      {"INFINITY",   "SP_FLT_INFINITY",       SC_RAW},
       {"NAN",        "((sp_float)NAN)",         SC_RAW}, /* the quiet NaN, sign bit clear (0.0/0.0 sets it on x86) */
       /* DIG/MANT_DIG/RADIX and the exponent limits are Integer constants */
-      {"DIG",        "((sp_int)SP_FLOAT_DIG)",       SC_RAW},
-      {"MANT_DIG",   "((sp_int)SP_FLOAT_MANT_DIG)",  SC_RAW},
+      {"DIG",        "((sp_int)SP_FLT_DIG)",       SC_RAW},
+      {"MANT_DIG",   "((sp_int)SP_FLT_MANT_DIG)",  SC_RAW},
       {"RADIX",      "((sp_int)FLT_RADIX)",     SC_RAW},
-      {"MAX_EXP",    "((sp_int)SP_FLOAT_MAX_EXP)",   SC_RAW},
-      {"MIN_EXP",    "((sp_int)SP_FLOAT_MIN_EXP)",   SC_RAW},
-      {"MAX_10_EXP", "((sp_int)SP_FLOAT_MAX_10_EXP)", SC_RAW},
-      {"MIN_10_EXP", "((sp_int)SP_FLOAT_MIN_10_EXP)", SC_RAW},
+      {"MAX_EXP",    "((sp_int)SP_FLT_MAX_EXP)",   SC_RAW},
+      {"MIN_EXP",    "((sp_int)SP_FLT_MIN_EXP)",   SC_RAW},
+      {"MAX_10_EXP", "((sp_int)SP_FLT_MAX_10_EXP)", SC_RAW},
+      {"MIN_10_EXP", "((sp_int)SP_FLT_MIN_10_EXP)", SC_RAW},
     };
     if (EMIT_SCOPED_CONST(rows, nm, b)) return 1;
   }
