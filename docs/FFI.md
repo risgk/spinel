@@ -278,6 +278,26 @@ A variadic function, and a program with an `ffi_callback` (the offload thread
 cannot run Ruby), are refused. Without the threaded runtime the call runs in
 place.
 
+### `inline: true` (Spinel's own)
+
+A trailing `inline: true` declares no extern for the function: the call
+names it as the C in scope declares it, an `ffi_source` fragment or a
+header it includes. A `static inline` function, which has no symbol for
+the asm-labelled extern to bind to (a link error), is called so, and the C
+compiler can inline it, as it does a call from C.
+
+```ruby
+module Gpio
+  ffi_source '#include "hardware/gpio.h"'   # gpio_put is static inline there
+  ffi_func :gpio_put, [:uint32, :bool], :void, inline: true
+end
+```
+
+The arguments and the return are converted between the specs' C types and
+the declaration's as C converts them in a call; nothing checks that the two
+agree beyond what the C compiler does. A function nothing declares is a
+build error. An ffi_struct passed by value is refused.
+
 ### Passing an `IO::Buffer`
 
 An `IO::Buffer` passed where the spec says `:ptr` (or the ffi gem's

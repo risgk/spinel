@@ -30096,6 +30096,9 @@ static void emit_ffi_decls(Compiler *c, Buf *b) {
       int is_va = na > 0 && sp_streq(cf->ffi_funcs[fi].args[na - 1], "varargs");
       int fixed = is_va ? na - 1 : na;
       if (is_va && fixed == 0) continue;
+      /* `inline: true`: the C in scope declares it (an ffi_source fragment or
+         a header it includes), and the call names it so (ffi_extern_name) */
+      if (cf->ffi_funcs[fi].inline_c) continue;
       /* a literal attach_function of the ffi package: no extern, the pointer
          its attach resolves (ffi_extern_name calls through it) */
       if (cf->ffi_funcs[fi].via_fp) {

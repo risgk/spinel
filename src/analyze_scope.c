@@ -7712,6 +7712,8 @@ static void ffi_resolve_struct_specs(Compiler *c) {
     }
     if ((f->arg_struct || f->ret_struct) && f->offload)
       ffi_decl_error(c, f->offload - 1, "`offload: true` on an ffi_func passing an ffi_struct by value is not supported");
+    if ((f->arg_struct || f->ret_struct) && f->inline_c)
+      ffi_decl_error(c, f->inline_c - 1, "`inline: true` on an ffi_func passing an ffi_struct by value is not supported");
   }
 }
 
@@ -8173,7 +8175,7 @@ void register_ffi_decls(Compiler *c) {
         }
         /* a trailing `blocking: true` (the ffi gem's own keyword): the call
            leaves the world while it runs, see FfiFunc.blocking */
-        int blocking = 0, offload = 0;
+        int blocking = 0, offload = 0, inline_c = 0;
         if (nt_argv_kwh(nt, args, an) >= 0) {
           int kn = 0; const int *kel = nt_arr(nt, args[an - 1], "elements", &kn);
           for (int ki = 0; ki < kn; ki++) {
@@ -8184,6 +8186,9 @@ void register_ffi_decls(Compiler *c) {
             /* spinel's own `offload: true`: the call runs on another OS thread */
             if (ks && sp_streq(ks, "offload") && kv >= 0 && nt_kind(nt, kv) == NK_TrueNode)
               offload = 1;
+            /* spinel's own `inline: true`: called by its C name, no extern */
+            if (ks && sp_streq(ks, "inline") && kv >= 0 && nt_kind(nt, kv) == NK_TrueNode)
+              inline_c = 1;
           }
           an--;
         }
@@ -8237,6 +8242,7 @@ void register_ffi_decls(Compiler *c) {
         c->ffi_funcs[fi].nargs = en;
         c->ffi_funcs[fi].blocking = blocking || offload;
         c->ffi_funcs[fi].offload = offload ? s + 1 : 0;   /* (its declaration, for the refusal below) */
+        c->ffi_funcs[fi].inline_c = inline_c ? s + 1 : 0;
         c->ffi_funcs[fi].via_fp = 0;
         c->ffi_funcs[fi].arg_struct = NULL;
         c->ffi_funcs[fi].ret_struct = 0;

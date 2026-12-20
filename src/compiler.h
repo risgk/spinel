@@ -1367,6 +1367,11 @@ typedef struct {
                       the calling green thread waits as on I/O, its worker free
                       for the others; implies blocking. Its declaration's
                       node + 1, 0 for none */
+  int inline_c;    /* `inline: true` (spinel's own): no extern of its own; the
+                      call names the function as the C in scope declares it,
+                      so a static inline one (of an ffi_source fragment or a
+                      header it includes) is called, and can be inlined.
+                      Its declaration's node + 1, 0 for none */
   int via_fp;      /* a literal attach_function of the bundled ffi package: the
                       callee is the function pointer the attach resolves at run
                       time (FFI::Native.note_fp), not an extern (#11362) */

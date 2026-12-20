@@ -4345,6 +4345,7 @@ const char *ffi_c_type(const char *spec) {
 void ffi_extern_name(Compiler *c, int fi, Buf *out) {
   const FfiFunc *f = &c->ffi_funcs[fi];
   const char *sym = f->csym ? f->csym : f->name;
+  if (f->inline_c) { buf_puts(out, sym); return; }   /* `inline: true`: its own C name */
   if (!f->via_fp) { buf_printf(out, "sp_ffi_f%d_%s", fi, sym); return; }
   /* through the pointer the package's attach resolved (#11362), cast to the
      function type the specs declare */
