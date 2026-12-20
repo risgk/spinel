@@ -1221,13 +1221,33 @@ const char *sp_float_opt_inspect(sp_ofloat v);
 const char *sp_float_opt_to_s(sp_ofloat v);
 sp_int sp_float_denominator(sp_float f);
 sp_RbVal sp_float_numerator(sp_float f);
-/* Float#to_i: an in-range, non-NaN value is a C truncation, done inline;
-   NaN (which fails both tests), Infinity and an out-of-range value go to the
-   raising body in sp_cold.c. The range is exactly the one that body checks. */
-sp_int sp_float_to_i_checked_slow(sp_float f);
+/* Float#to_i: an in-range value is a C truncation, done inline; NaN,
+   Infinity and an out-of-range value go to the raising body in sp_cold.c.
+   The range, -2^(N-1) <= f < 2^(N-1) for an N-bit sp_int, is tested on the
+   bits: |f| < 2^(N-1) is a biased exponent below BIAS + N - 1, one unsigned
+   compare of the bits less the sign (NaN and Infinity have the largest
+   exponent), and of the rest only -2^(N-1) is in the range. That moves no
+   FPU flags (two Float compares do, VMRS on Arm), and as the body is called
+   only to raise, the call does not return: the caller keeps nothing for it,
+   and the compiler can share one call among the conversions of a function. */
+SP_NORETURN SP_COLD void sp_float_to_i_raise(sp_float f);
+#if SP_USE_FLOAT32
+typedef uint32_t sp_float_bits;
+#define SP_FLOAT_MANT_BITS 23
+#define SP_FLOAT_EXP_BIAS 127
+#else
+typedef uint64_t sp_float_bits;
+#define SP_FLOAT_MANT_BITS 52
+#define SP_FLOAT_EXP_BIAS 1023
+#endif
+#define SP_FLOAT_TO_I_EXP ((sp_float_bits)(SP_FLOAT_EXP_BIAS + (int)sizeof(sp_int) * 8 - 1))
 static inline sp_int sp_float_to_i_checked(sp_float f) {
-  if (SP_LIKELY(f >= (sp_float)INTPTR_MIN && f < -(sp_float)INTPTR_MIN)) return (sp_int)f;
-  return sp_float_to_i_checked_slow(f);
+  sp_float_bits b;
+  memcpy(&b, &f, sizeof b);
+  if (SP_UNLIKELY((sp_float_bits)(b << 1) >= SP_FLOAT_TO_I_EXP << (SP_FLOAT_MANT_BITS + 1)) &&
+      b != ((sp_float_bits)1 << (sizeof b * 8 - 1) | SP_FLOAT_TO_I_EXP << SP_FLOAT_MANT_BITS))
+    sp_float_to_i_raise(f);
+  return (sp_int)f;
 }
 
 /* Machine-integer arguments use NUM2LONG's RangeError, unlike Float#to_i. */
